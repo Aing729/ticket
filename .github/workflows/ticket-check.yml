@@ -1,0 +1,88 @@
+name: 스타레일-티켓-확인
+on:
+  schedule:
+    - cron: '*/3 * * * *'  # 3분마다 확인
+  workflow_dispatch:        # 수동 실행 가능
+
+jobs:
+  check-tickets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    
+    strategy:
+      matrix:
+        # 확인할 좌석 등급들
+        seat: [
+          { id: "ST0001", name: "S석", price: "195,000원" },
+          { id: "ST0002", name: "A석", price: "185,000원" },
+          { id: "ST0003", name: "B석", price: "175,000원" },
+          { id: "1_0", name: "S석", price: "195,000원" },
+          { id: "2_0", name: "A석", price: "185,000원" },
+          { id: "3_0", name: "B석", price: "175,000원" }
+        ]
+    
+    steps:
+      - name: ${{ matrix.seat.name }} 티켓 확인
+        id: check
+        run: |
+          echo "🔍 ${{ matrix.seat.name }} 확인 중..."
+          
+          RESPONSE=$(curl -s -X POST \
+            "https://ticket.melon.com/tktapi/product/seatStateInfo.json?v=1" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            -d "prodId=211981&scheduleNo=100001&seatId=${{ matrix.seat.id }}&volume=1&selectedGradeVolume=1")
+          
+          echo "응답: $RESPONSE"
+          
+          if echo "$RESPONSE" | grep -q '"chkResult":true'; then
+            echo "✅ ${{ matrix.seat.name }} 티켓 발견!"
+            echo "AVAILABLE=true" >> $GITHUB_OUTPUT
+          else
+            echo "❌ ${{ matrix.seat.name }} 아직 없음"
+            echo "AVAILABLE=false" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Discord 알림
+        if: steps.check.outputs.AVAILABLE == 'true'
+        run: |
+          curl -H "Content-Type: application/json" \
+            -X POST \
+            -d '{
+              "content": "@everyone 🎫 **티켓 오픈!**",
+              "embeds": [{
+                "title": "🌟 2025 THE 1ST STELLIVE FESTIVAL [STAR TRAIL]",
+                "url": "https://ticket.melon.com/performance/index.htm?prodId=211981",
+                "description": "**${{ matrix.seat.name }} 예매 가능합니다!**\n\n지금 바로 예매하세요! ⚡",
+                "color": 15844367,
+                "fields": [
+                  {
+                    "name": "📅 공연 일시",
+                    "value": "2025년 12월 20일 (토) 18:00",
+                    "inline": false
+                  },
+                  {
+                    "name": "📍 장소",
+                    "value": "일산 킨텍스(KINTEX) 제2전시장 9홀",
+                    "inline": false
+                  },
+                  {
+                    "name": "🎟️ 좌석",
+                    "value": "${{ matrix.seat.name }}",
+                    "inline": true
+                  },
+                  {
+                    "name": "💰 가격",
+                    "value": "${{ matrix.seat.price }}",
+                    "inline": true
+                  }
+                ],
+                "thumbnail": {
+                  "url": "https://i.imgur.com/stellive.png"
+                },
+                "footer": {
+                  "text": "멜론 티켓 알리미"
+                },
+                "timestamp": "'$(date -u +%Y-%m-%dT%H:%M:%S.000Z)'"
+              }]
+            }' \
+            "${{ secrets.DISCORD_WEBHOOK_URL }}"
